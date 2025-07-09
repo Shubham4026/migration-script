@@ -80,40 +80,78 @@ async function processUser(sourceClient, destClient, user) {
   // Determine if user is an automatic member based on cohort data
   const automaticMember = determineAutomaticMembership(cohorts);
 
-  // Insert into destination table
-  await insertOrUpdateUserProfileReport(destClient, {
-    userId: user.userId,
-    username: user.username,
-    fullName: user.fullName.trim(),
-    email: user.email || null,
-    mobile: user.mobile || null,
-    dob: user.dob || null,
-    gender: user.gender || null,
-    tenantId: tenantId,
-    tenantName: tenantName,
-    status: user.status,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
-    createdBy: user.createdBy,
-    updatedBy: user.updatedBy,
-    roleName: roleName,
-    roleId: roleId,
-    customFields: customFields,
-    cohorts: cohorts,
-    automaticMember: automaticMember ? 1 : 0,
-    state: locationNames.stateName,
-    district: locationNames.districtName,
-    block: locationNames.blockName,
-    village: locationNames.villageName
-  });
+  // If user has no active cohorts, create one entry with null cohort info
+  if (cohorts.length === 0) {
+    await insertOrUpdateUserProfileReport(destClient, {
+      userId: user.userId,
+      username: user.username,
+      fullName: user.fullName.trim(),
+      email: user.email || null,
+      mobile: user.mobile || null,
+      dob: user.dob || null,
+      gender: user.gender || null,
+      tenantId: tenantId,
+      tenantName: tenantName,
+      status: user.status,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+      createdBy: user.createdBy,
+      updatedBy: user.updatedBy,
+      roleName: roleName,
+      roleId: roleId,
+      customFields: customFields,
+      cohorts: cohorts,
+      automaticMember: automaticMember ? 1 : 0,
+      state: locationNames.stateName,
+      district: locationNames.districtName,
+      block: locationNames.blockName,
+      village: locationNames.villageName,
+      cohortId: null,
+      cohortName: null
+    });
+    console.log(`[USER REPORT] Created entry for user ${user.username} with no active cohorts`);
+  } else {
+    // Create one entry for each active cohort
+    for (const cohort of cohorts) {
+      await insertOrUpdateUserProfileReport(destClient, {
+        userId: user.userId,
+        username: user.username,
+        fullName: user.fullName.trim(),
+        email: user.email || null,
+        mobile: user.mobile || null,
+        dob: user.dob || null,
+        gender: user.gender || null,
+        tenantId: tenantId,
+        tenantName: tenantName,
+        status: user.status,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+        createdBy: user.createdBy,
+        updatedBy: user.updatedBy,
+        roleName: roleName,
+        roleId: roleId,
+        customFields: customFields,
+        cohorts: cohorts,
+        automaticMember: automaticMember ? 1 : 0,
+        state: locationNames.stateName,
+        district: locationNames.districtName,
+        block: locationNames.blockName,
+        village: locationNames.villageName,
+        cohortId: cohort.cohortId,
+        cohortName: cohort.cohortName
+      });
+      console.log(`[USER REPORT] Created entry for user ${user.username} with cohort: ${cohort.cohortName}`);
+    }
+  }
   
-  console.log(`[USER REPORT] Processed user: ${user.username}`);
+  console.log(`[USER REPORT] Processed user: ${user.username} with ${cohorts.length} active cohorts`);
 }
 
 async function createUserProfileReportTable(client) {
   const query = `
     CREATE TABLE IF NOT EXISTS "UserProfileReport" (
-      "userId" uuid PRIMARY KEY,
+      "id" SERIAL PRIMARY KEY,
+      "userId" uuid,
       "username" varchar,
       "fullName" varchar,
       "email" varchar,
@@ -135,7 +173,9 @@ async function createUserProfileReportTable(client) {
       "state" varchar,
       "district" varchar,
       "block" varchar,
-      "village" varchar
+      "village" varchar,
+      "cohortId" uuid NULL,
+      "cohortName" varchar NULL
     )
   `;
   await client.query(query);
@@ -325,6 +365,8 @@ async function getUserCohorts(client, userId) {
     FROM public."CohortMembers" cm
     JOIN public."Cohort" c ON cm."cohortId" = c."cohortId"
     WHERE cm."userId" = $1
+    AND cm.status != 'archived'
+    AND c."status" != 'archived'
   `;
   
   const rows = await safeQuery(client, query, [userId], [], 
@@ -395,31 +437,9 @@ async function insertOrUpdateUserProfileReport(client, userData) {
       "userId", "username", "fullName", "email", "mobile", "dob", "gender",
       "tenantId", "tenantName", "status", "createdAt", "updatedAt",
       "createdBy", "updatedBy", "roleId", "roleName", "customFields", "cohorts", "automaticMember",
-      "state", "district", "block", "village"
+      "state", "district", "block", "village", "cohortId", "cohortName"
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
-    ON CONFLICT ("userId") 
-    DO UPDATE SET
-      "username" = $2,
-      "fullName" = $3,
-      "email" = $4,
-      "mobile" = $5,
-      "dob" = $6,
-      "gender" = $7,
-      "tenantId" = $8,
-      "tenantName" = $9,
-      "status" = $10,
-      "updatedAt" = $12,
-      "updatedBy" = $14,
-      "roleId" = $15,
-      "roleName" = $16,
-      "customFields" = $17,
-      "cohorts" = $18,
-      "automaticMember" = $19,
-      "state" = $20,
-      "district" = $21,
-      "block" = $22,
-      "village" = $23
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
   `;
   
   const values = [
@@ -445,7 +465,9 @@ async function insertOrUpdateUserProfileReport(client, userData) {
     userData.state,
     userData.district,
     userData.block,
-    userData.village
+    userData.village,
+    userData.cohortId,
+    userData.cohortName
   ];
   
   await client.query(query, values);
